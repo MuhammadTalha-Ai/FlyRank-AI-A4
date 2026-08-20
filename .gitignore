@@ -1,16 +1,7 @@
-# SQLite Database
+.env
 tasks.db
-*.db
-*.sqlite
-*.sqlite3
-
-# Python bytecode and caches
 __pycache__/
-*.py[cod]
-*$py.class
-.pytest_cache/
-
-# Environments
+*.pyc
 .venv/
 venv/
-ENV/
+.pytest_cache/
