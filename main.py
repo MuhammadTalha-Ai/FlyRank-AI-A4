@@ -13,8 +13,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Task Management API",
-    description="A simple CRUD API built with FastAPI and SQLite storage for FlyRank Internship Week 3 Assignment A2.",
-    version="2.0.0",
+    description="A simple CRUD API built with FastAPI and PostgreSQL storage for FlyRank Internship Week 1 Assignment A3.",
+    version="3.0.0",
     lifespan=lifespan
 )
 
@@ -29,14 +29,21 @@ class TaskUpdate(BaseModel):
 def root():
     return {
         "name": "Task API",
-        "version": "2.0",
-        "storage": "SQLite",
+        "version": "3.0",
+        "storage": "PostgreSQL",
         "endpoints": ["/tasks", "/stats"]
     }
 
 @app.get("/health", summary="Health Check")
 def health():
-    return {"status": "ok"}
+    try:
+        conn = database.get_db_connection()
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1;")
+        conn.close()
+        return {"status": "ok", "db": "ok"}
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Database connection error: {str(e)}")
 
 @app.get("/tasks", summary="Get All Tasks")
 def get_tasks(
