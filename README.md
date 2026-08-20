@@ -1,14 +1,14 @@
 # Task Management API — Containerized Stack
 
-FlyRank Internship — Backend Track — Week 1 — Assignment A3
+FlyRank Internship — Backend Track — Assignment A4 (FlyRank-AI-A4)
 
 ## Overview & Progression
 
-This repository represents the evolution of the Task Management CRUD API through three assignment milestones:
+This repository (`FlyRank-AI-A4`) represents the complete evolution of the Task Management CRUD API through assignment milestones:
 
 - **Assignment A1**: In-memory Task CRUD API
 - **Assignment A2**: SQLite-backed Task CRUD API
-- **Assignment A3**: PostgreSQL storage migration containerized with Docker & Docker Compose
+- **Assignment A3 / A4**: PostgreSQL storage migration containerized with Docker & Docker Compose
 
 ## Core Architecture
 
@@ -38,6 +38,15 @@ The database connection is established using the service name `db` inside Docker
 - Python 3.11+ (optional, for local development outside Docker)
 
 > **Note**: PostgreSQL does NOT need to be installed on your host machine. The entire PostgreSQL database stack runs seamlessly inside Docker containers.
+
+## Quick Start
+
+```bash
+git clone https://github.com/MuhammadTalha-Ai/FlyRank-AI-A4.git
+cd FlyRank-AI-A4
+cp .env.example .env
+docker compose up
+```
 
 ## Environment Configuration
 
