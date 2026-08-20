@@ -1,111 +1,94 @@
-from fastapi import FastAPI, HTTPException, Response
-from pydantic import BaseModel
+from contextlib import asynccontextmanager
+from typing import Optional, List
+from fastapi import FastAPI, HTTPException, Response, Query
+from pydantic import BaseModel, Field
+
+import database
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Initialize database schema and seed data on startup
+    database.init_db()
+    yield
 
 app = FastAPI(
     title="Task Management API",
-    description="A simple CRUD API built with FastAPI for FlyRank Internship Week 2 Assignment.",
-    version="1.0.0"
+    description="A simple CRUD API built with FastAPI and SQLite storage for FlyRank Internship Week 3 Assignment A2.",
+    version="2.0.0",
+    lifespan=lifespan
 )
+
 class TaskCreate(BaseModel):
     title: str
+
 class TaskUpdate(BaseModel):
     title: str
     done: bool
-
-tasks = [
-    {
-        "id": 1,
-        "title": "Learn FastAPI",
-        "done": False
-    },
-    {
-        "id": 2,
-        "title": "Build CRUD API",
-        "done": False
-    },
-    {
-        "id": 3,
-        "title": "Push to GitHub",
-        "done": True
-    }
-]
 
 @app.get("/", summary="API Information")
 def root():
     return {
         "name": "Task API",
-        "version": "1.0",
-        "endpoints": ["/tasks"]
+        "version": "2.0",
+        "storage": "SQLite",
+        "endpoints": ["/tasks", "/stats"]
     }
 
 @app.get("/health", summary="Health Check")
 def health():
     return {"status": "ok"}
 
-@app.get("/tasks")
-def get_tasks():
-    return tasks
+@app.get("/tasks", summary="Get All Tasks")
+def get_tasks(
+    search: Optional[str] = Query(None, description="Search tasks by title keyword"),
+    done: Optional[bool] = Query(None, description="Filter tasks by completion status")
+):
+    return database.get_all_tasks(search=search, done=done)
+
+@app.get("/stats", summary="Get Task Statistics")
+def get_stats():
+    return database.get_task_stats()
 
 @app.get("/tasks/{task_id}", summary="Get Task By ID")
 def get_task(task_id: int):
-    for task in tasks:
-        if task["id"] == task_id:
-            return task
-
-    raise HTTPException(
-    status_code=404,
-    detail="Task not found"
-)
+    task = database.get_task_by_id(task_id)
+    if not task:
+        raise HTTPException(
+            status_code=404,
+            detail="Task not found"
+        )
+    return task
 
 @app.post("/tasks", status_code=201, summary="Create New Task")
 def create_task(task: TaskCreate):
-
-    if task.title.strip() == "":
+    if not task.title or task.title.strip() == "":
         raise HTTPException(
             status_code=400,
             detail="Title cannot be empty"
         )
-
-    new_task = {
-        "id": len(tasks) + 1,
-        "title": task.title,
-        "done": False
-    }
-
-    tasks.append(new_task)
-
-    return new_task
-
+    return database.create_task(task.title.strip())
 
 @app.put("/tasks/{task_id}", summary="Update Task")
 def update_task(task_id: int, updated_task: TaskUpdate):
-
-    for task in tasks:
-
-        if task["id"] == task_id:
-
-            task["title"] = updated_task.title
-            task["done"] = updated_task.done
-
-            return task
-
-    raise HTTPException(
-        status_code=404,
-        detail="Task not found"
-    )
+    if not updated_task.title or updated_task.title.strip() == "":
+        raise HTTPException(
+            status_code=400,
+            detail="Title cannot be empty"
+        )
+    task = database.update_task(task_id, updated_task.title.strip(), updated_task.done)
+    if not task:
+        raise HTTPException(
+            status_code=404,
+            detail="Task not found"
+        )
+    return task
 
 @app.delete("/tasks/{task_id}", status_code=204, summary="Delete Task")
 def delete_task(task_id: int):
-
-    for task in tasks:
-
-        if task["id"] == task_id:
-
-            tasks.remove(task)
-
-            return Response(status_code=204)
-
-    raise HTTPException(
-        status_code=404,
-        detail="Task not found"
-    )
+    success = database.delete_task(task_id)
+    if not success:
+        raise HTTPException(
+            status_code=404,
+            detail="Task not found"
+        )
+    return Response(status_code=204)
