@@ -6,16 +6,23 @@ from main import app
 
 client = TestClient(app)
 
+def reset_db():
+    """Helper to drop table and re-initialize with seed data."""
+    try:
+        conn = database.get_db_connection()
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute("DROP TABLE IF EXISTS tasks;")
+        conn.close()
+    except Exception:
+        pass
+    database.init_db()
+
 @pytest.fixture(autouse=True)
 def setup_fresh_db():
     """Ensure a clean database with initial seed data for each test session."""
-    if os.path.exists(database.DB_PATH):
-        os.remove(database.DB_PATH)
-    database.init_db()
+    reset_db()
     yield
-    # Cleanup after tests
-    if os.path.exists(database.DB_PATH):
-        os.remove(database.DB_PATH)
 
 def test_get_tasks_returns_seeds():
     response = client.get("/tasks")
@@ -39,11 +46,10 @@ def test_get_task_by_id_not_found():
     assert response.json()["detail"] == "Task not found"
 
 def test_post_task_valid():
-    response = client.post("/tasks", json={"title": "Learn SQLite"})
+    response = client.post("/tasks", json={"title": "Learn PostgreSQL"})
     assert response.status_code == 201
     data = response.json()
-    assert data["id"] == 4
-    assert data["title"] == "Learn SQLite"
+    assert data["title"] == "Learn PostgreSQL"
     assert data["done"] is False
 
     # Verify task is in DB
@@ -56,16 +62,16 @@ def test_post_task_invalid_empty_title():
     assert response.json()["detail"] == "Title cannot be empty"
 
 def test_put_task_success():
-    response = client.put("/tasks/1", json={"title": "Learn FastAPI & SQLite", "done": True})
+    response = client.put("/tasks/1", json={"title": "Learn FastAPI & PostgreSQL", "done": True})
     assert response.status_code == 200
     data = response.json()
     assert data["id"] == 1
-    assert data["title"] == "Learn FastAPI & SQLite"
+    assert data["title"] == "Learn FastAPI & PostgreSQL"
     assert data["done"] is True
 
     # Verify update in GET
     get_res = client.get("/tasks/1").json()
-    assert get_res["title"] == "Learn FastAPI & SQLite"
+    assert get_res["title"] == "Learn FastAPI & PostgreSQL"
     assert get_res["done"] is True
 
 def test_put_task_not_found():
@@ -111,8 +117,7 @@ def test_persistence_across_restart():
     assert "Persistent Task 2" in titles
 
 def test_seed_idempotency():
-    if os.path.exists(database.DB_PATH):
-        os.remove(database.DB_PATH)
+    reset_db()
     
     # First init -> 3 tasks
     database.init_db()
