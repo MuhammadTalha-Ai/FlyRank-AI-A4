@@ -1,72 +1,80 @@
-import sqlite3
+import os
+import time
+import psycopg
+from psycopg.rows import dict_row
 from typing import List, Dict, Any, Optional
+from dotenv import load_dotenv
 
-DB_PATH = "tasks.db"
+load_dotenv()
 
-def get_db_connection() -> sqlite3.Connection:
-    """Establish and return a database connection with dictionary-like row access."""
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://postgres:dev@localhost:5432/tasks")
 
-def init_db() -> None:
-    """Initialize the SQLite database table and populate seed data if empty."""
-    conn = get_db_connection()
+def get_db_connection():
+    """Establish and return a PostgreSQL connection with dictionary row factory."""
+    return psycopg.connect(DATABASE_URL, row_factory=dict_row)
+
+def init_db(max_retries: int = 10, retry_delay: float = 2.0) -> None:
+    """Initialize PostgreSQL table and populate seed data if empty, with connection retry logic."""
+    conn = None
+    for attempt in range(1, max_retries + 1):
+        try:
+            conn = get_db_connection()
+            break
+        except Exception as e:
+            if attempt == max_retries:
+                raise e
+            time.sleep(retry_delay)
+
     try:
         with conn:
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS tasks (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    title TEXT NOT NULL,
-                    done INTEGER NOT NULL DEFAULT 0
-                )
-            """)
-            
-            # Check existing count for idempotent seeding
-            cursor = conn.execute("SELECT COUNT(*) FROM tasks")
-            count = cursor.fetchone()[0]
-            
-            if count == 0:
-                # Initial seed data wrapped in a transaction
-                conn.executemany(
-                    "INSERT INTO tasks (title, done) VALUES (?, ?)",
-                    [
-                        ("Learn FastAPI", 0),
-                        ("Build CRUD API", 0),
-                        ("Push to GitHub", 1)
-                    ]
-                )
+            with conn.cursor() as cur:
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS tasks (
+                        id SERIAL PRIMARY KEY,
+                        title TEXT NOT NULL,
+                        done BOOLEAN NOT NULL DEFAULT FALSE
+                    );
+                """)
+                
+                # Check existing count for idempotent seeding
+                cur.execute("SELECT COUNT(*) AS total FROM tasks;")
+                count_res = cur.fetchone()
+                count = count_res["total"] if count_res else 0
+                
+                if count == 0:
+                    cur.executemany(
+                        "INSERT INTO tasks (title, done) VALUES (%s, %s);",
+                        [
+                            ("Learn FastAPI", False),
+                            ("Build CRUD API", False),
+                            ("Push to GitHub", True)
+                        ]
+                    )
     finally:
-        conn.close()
-
-def row_to_task(row: sqlite3.Row) -> Dict[str, Any]:
-    """Convert a database row into a API response task dictionary."""
-    return {
-        "id": row["id"],
-        "title": row["title"],
-        "done": bool(row["done"])
-    }
+        if conn:
+            conn.close()
 
 def get_all_tasks(search: Optional[str] = None, done: Optional[bool] = None) -> List[Dict[str, Any]]:
     """Retrieve tasks with optional search keyword and done filter."""
     conn = get_db_connection()
     try:
-        query = "SELECT id, title, done FROM tasks WHERE 1=1"
-        params: List[Any] = []
-        
-        if search:
-            query += " AND title LIKE ?"
-            params.append(f"%{search}%")
+        with conn.cursor() as cur:
+            query = "SELECT id, title, done FROM tasks WHERE 1=1"
+            params: List[Any] = []
             
-        if done is not None:
-            query += " AND done = ?"
-            params.append(1 if done else 0)
+            if search:
+                query += " AND title ILIKE %s"
+                params.append(f"%{search}%")
+                
+            if done is not None:
+                query += " AND done = %s"
+                params.append(done)
+                
+            query += " ORDER BY id ASC;"
             
-        query += " ORDER BY id ASC"
-        
-        cursor = conn.execute(query, params)
-        rows = cursor.fetchall()
-        return [row_to_task(row) for row in rows]
+            cur.execute(query, params)
+            rows = cur.fetchall()
+            return list(rows)
     finally:
         conn.close()
 
@@ -74,11 +82,9 @@ def get_task_by_id(task_id: int) -> Optional[Dict[str, Any]]:
     """Retrieve a single task by ID using parameterized query."""
     conn = get_db_connection()
     try:
-        cursor = conn.execute("SELECT id, title, done FROM tasks WHERE id = ?", (task_id,))
-        row = cursor.fetchone()
-        if row:
-            return row_to_task(row)
-        return None
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, title, done FROM tasks WHERE id = %s;", (task_id,))
+            return cur.fetchone()
     finally:
         conn.close()
 
@@ -87,16 +93,12 @@ def create_task(title: str) -> Dict[str, Any]:
     conn = get_db_connection()
     try:
         with conn:
-            cursor = conn.execute(
-                "INSERT INTO tasks (title, done) VALUES (?, 0)",
-                (title,)
-            )
-            new_id = cursor.lastrowid
-        return {
-            "id": new_id,
-            "title": title,
-            "done": False
-        }
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO tasks (title, done) VALUES (%s, FALSE) RETURNING id, title, done;",
+                    (title,)
+                )
+                return cur.fetchone()
     finally:
         conn.close()
 
@@ -105,17 +107,12 @@ def update_task(task_id: int, title: str, done: bool) -> Optional[Dict[str, Any]
     conn = get_db_connection()
     try:
         with conn:
-            cursor = conn.execute(
-                "UPDATE tasks SET title = ?, done = ? WHERE id = ?",
-                (title, 1 if done else 0, task_id)
-            )
-            if cursor.rowcount == 0:
-                return None
-        return {
-            "id": task_id,
-            "title": title,
-            "done": done
-        }
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE tasks SET title = %s, done = %s WHERE id = %s RETURNING id, title, done;",
+                    (title, done, task_id)
+                )
+                return cur.fetchone()
     finally:
         conn.close()
 
@@ -124,8 +121,9 @@ def delete_task(task_id: int) -> bool:
     conn = get_db_connection()
     try:
         with conn:
-            cursor = conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
-            return cursor.rowcount > 0
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM tasks WHERE id = %s;", (task_id,))
+                return cur.rowcount > 0
     finally:
         conn.close()
 
@@ -133,18 +131,19 @@ def get_task_stats() -> Dict[str, Any]:
     """Retrieve task statistics from the database using aggregation queries."""
     conn = get_db_connection()
     try:
-        cursor = conn.execute("""
-            SELECT 
-                COUNT(*) as total,
-                SUM(CASE WHEN done = 1 THEN 1 ELSE 0 END) as completed,
-                SUM(CASE WHEN done = 0 THEN 1 ELSE 0 END) as pending
-            FROM tasks
-        """)
-        row = cursor.fetchone()
-        return {
-            "total": row["total"] or 0,
-            "completed": row["completed"] or 0,
-            "pending": row["pending"] or 0
-        }
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT 
+                    COUNT(*) as total,
+                    COALESCE(SUM(CASE WHEN done = TRUE THEN 1 ELSE 0 END), 0) as completed,
+                    COALESCE(SUM(CASE WHEN done = FALSE THEN 1 ELSE 0 END), 0) as pending
+                FROM tasks;
+            """)
+            row = cur.fetchone()
+            return {
+                "total": int(row["total"]) if row and row["total"] is not None else 0,
+                "completed": int(row["completed"]) if row and row["completed"] is not None else 0,
+                "pending": int(row["pending"]) if row and row["pending"] is not None else 0
+            }
     finally:
         conn.close()
